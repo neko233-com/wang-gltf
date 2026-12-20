@@ -949,3 +949,123 @@ pub fn WorldMatrices(doc: Document) -> List<List<float64>> {
     }
     return worlds;
 }
+
+// --- .glb binary container and host buffer resolution ---
+
+pub class Glb {
+    Ok: bool;
+    Error: string;
+    Json: string;
+    Bin: bytes;
+    Document: Document;
+}
+
+pub class BufferResult {
+    Ok: bool;
+    Error: string;
+    Bytes: bytes;
+}
+
+pub class BufferList {
+    Ok: bool;
+    Error: string;
+    Buffers: List<bytes>;
+}
+
+fn BadGlb(err: string) -> Glb {
+    return new Glb { Ok: false, Error: err, Json: "", Bin: Bytes.New(0), Document: EmptyDoc(false, err) };
+}
+
+fn TrimJsonChunk(raw: bytes) -> string {
+    var end = raw.Len();
+    while (end > 0) {
+        let b = raw[end - 1] as int32;
+        if (b == 0 || b == 32 || b == 10 || b == 13 || b == 9) { end -= 1; } else { break; }
+    }
+    return raw.Slice(0, end).AsString();
+}
+
+// Parse a GLB 2.0 container: 12-byte header, JSON chunk (0x4E4F534A) and
+// optional BIN chunk (0x004E4942). Every chunk length (including 4-byte
+// padding) must stay inside the declared total length.
+pub fn ParseGlb(data: bytes) -> Glb {
+    if (data.Len() < 12) { return BadGlb("glb_too_short"); }
+    if (binary.read_le(data, 0, 4) != 0x46546C67) { return BadGlb("bad_glb_magic"); }
+    if (binary.read_le(data, 4, 4) != 2) { return BadGlb("unsupported_glb_version"); }
+    let total = binary.read_le(data, 8, 4);
+    if (total < 12 || total > data.Len() as int64) { return BadGlb("bad_glb_length"); }
+    var pos: int64 = 12;
+    var json = "";
+    var hasJson = false;
+    var bin = Bytes.New(0);
+    var hasBin = false;
+    while (pos + 8 <= total) {
+        let chunkLen = binary.read_le(data, pos as int32, 4);
+        let chunkType = binary.read_le(data, pos as int32 + 4, 4);
+        if (chunkLen < 0 || chunkLen % 4 != 0 || pos + 8 + chunkLen > total) {
+            return BadGlb("bad_glb_chunk");
+        }
+        let start = (pos + 8) as int32;
+        let end = (pos + 8 + chunkLen) as int32;
+        if (chunkType == 0x4E4F534A) {
+            if (hasJson) { return BadGlb("duplicate_json_chunk"); }
+            json = TrimJsonChunk(data.Slice(start, end));
+            hasJson = true;
+        } else if (chunkType == 0x004E4942) {
+            if (hasBin) { return BadGlb("duplicate_bin_chunk"); }
+            bin = data.Slice(start, end);
+            hasBin = true;
+        }
+        pos += 8 + chunkLen;
+    }
+    if (!hasJson) { return BadGlb("missing_json_chunk"); }
+    let doc = Parse(json);
+    if (!doc.Ok) { return BadGlb("invalid_glb_json:" + doc.Error); }
+    return new Glb { Ok: true, Error: "", Json: json, Bin: bin, Document: doc };
+}
+
+fn BadBuffer(err: string) -> BufferResult {
+    return new BufferResult { Ok: false, Error: err, Bytes: Bytes.New(0) };
+}
+
+// Resolve buffer index: data URI decodes locally, an empty URI uses the GLB
+// BIN chunk, and any other URI requires externalBytes supplied by the host.
+pub fn ResolveBuffer(doc: Document, index: int64, glbBin: bytes, externalBytes: bytes) -> BufferResult {
+    if (!doc.Ok) { return BadBuffer(doc.Error); }
+    if (index < 0 || index >= doc.Buffers.Len() as int64) { return BadBuffer("bad_buffer_index"); }
+    let buf = doc.Buffers.Get(index as int32);
+    if (buf.ByteLength < 0) { return BadBuffer("bad_buffer_length"); }
+    if (buf.Uri == "") {
+        if (!doc.Ok) { return BadBuffer(doc.Error); }
+        if (glbBin.Len() == 0) { return BadBuffer("missing_bin_chunk"); }
+        if ((glbBin.Len() as int64) < buf.ByteLength) { return BadBuffer("truncated_bin_chunk"); }
+        return new BufferResult { Ok: true, Error: "", Bytes: glbBin };
+    }
+    if (buf.Uri.StartsWith("data:")) {
+        let decoded = DecodeDataUri(buf.Uri);
+        if (!decoded.Ok) { return BadBuffer("invalid_data_uri"); }
+        if ((decoded.Bytes.Len() as int64) < buf.ByteLength) { return BadBuffer("truncated_data_uri"); }
+        return new BufferResult { Ok: true, Error: "", Bytes: decoded.Bytes };
+    }
+    if (externalBytes.Len() == 0) { return BadBuffer("external_buffer_required"); }
+    if ((externalBytes.Len() as int64) < buf.ByteLength) { return BadBuffer("truncated_external_buffer"); }
+    return new BufferResult { Ok: true, Error: "", Bytes: externalBytes };
+}
+
+// Resolve every buffer in doc order. Host supplies external buffers by index;
+// leave a slot empty for data URIs and GLB BIN buffers.
+pub fn ResolveBuffers(doc: Document, glbBin: bytes, external: List<bytes>) -> BufferList {
+    let out: List<bytes> = List.New();
+    var i: int32 = 0;
+    while (i < doc.Buffers.Len()) {
+        var ext = Bytes.New(0);
+        if (i < external.Len()) { ext = external.Get(i); }
+        let resolved = ResolveBuffer(doc, i as int64, glbBin, ext);
+        if (!resolved.Ok) {
+            return new BufferList { Ok: false, Error: resolved.Error, Buffers: List.New() };
+        }
+        out.Push(resolved.Bytes);
+        i += 1;
+    }
+    return new BufferList { Ok: true, Error: "", Buffers: out };
+}

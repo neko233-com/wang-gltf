@@ -5,7 +5,9 @@ glTF 2.0 JSON resource loader in pure Wang:
 - `Parse(text) -> Document`: asset header/version gate, scenes, nodes (matrix/TRS), meshes/primitives/attributes, accessors (min/max/sparse flag), bufferViews, buffers, PBR materials, textures/images/samplers, animations (samplers/channels), skins and cameras.
 - `DecodeDataUri(uri) -> UriData`: base64 data URIs (`base64` only; percent-encoded URIs rejected).
 - `DecodeAccessor(doc, buffers, index) -> AccessorData`: little-endian component decode for byte/ubyte/short/ushort/uint/float, byteStride, normalized integers, SCALAR/VEC*/MAT*; sparse accessors return `sparse_unsupported`.
+- `ParseGlb(data) -> Glb`: GLB 2.0 container (header, JSON chunk with padding/NUL trim, optional BIN chunk, 4-byte alignment and bounds checks).
+- `ResolveBuffer(doc, index, glbBin, externalBytes)` / `ResolveBuffers(doc, glbBin, external)`: data URI, GLB BIN chunk and host-supplied external buffer resolution with byteLength checks.
 - `ReadIndices` for unsigned SCALAR triangle/line indices.
 - `LocalMatrix`, `Multiply`, `WorldMatrices`: column-major TRS/matrix transforms.
 
-Host loads external buffer URIs (and `.glb` BIN chunks) and passes byte buffers in `doc.Buffers` order. No file/network I/O, no `.glb` container parser yet.
+Host loads external buffer URIs and passes byte buffers by index to `ResolveBuffers`. No file/network I/O, no sparse accessor expansion.
