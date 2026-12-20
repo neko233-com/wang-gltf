@@ -85,7 +85,7 @@ fn world_matrices_accumulate_trs() {
 }
 
 @Test
-fn rejects_bad_headers_uris_and_sparse_accessors() {
+fn rejects_bad_headers_uris_and_malformed_sparse() {
     AssertEq(gltf.Parse(r#"{"asset":{"version":"1.0"}}"#).Ok, false);
     AssertEq(gltf.Parse("[]").Ok, false);
     let doc = gltf.Parse(r#"{"asset":{"version":"2.0"},"nodes":[{"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,5,6,7,1]}],"accessors":[{"componentType":5126,"count":1,"type":"VEC3","sparse":{}}]}"#);
@@ -95,7 +95,7 @@ fn rejects_bad_headers_uris_and_sparse_accessors() {
     let buffers: List<bytes> = List.New();
     let sp = gltf.DecodeAccessor(doc, buffers, 0);
     AssertEq(sp.Ok, false);
-    AssertEq(sp.Error, "sparse_unsupported");
+    AssertEq(sp.Error, "invalid_sparse");
     AssertEq(gltf.DecodeDataUri("data:text/plain,hello").Ok, false);
     AssertEq(gltf.DecodeDataUri("buffer.bin").Ok, false);
 }
@@ -147,4 +147,72 @@ fn resolve_external_and_missing_buffers() {
     AssertEq(all.Buffers.Len(), 3);
     AssertEq(all.Buffers.Get(2).Len(), 4);
     AssertEq(gltf.ResolveBuffer(doc, 9, Bytes.New(0), ext).Error, "bad_buffer_index");
+}
+
+@Test
+fn decodes_sparse_only_override_and_normalized_accessors() {
+    let text = r#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":71,"uri":"data:application/octet-stream;base64,AAACAAAAgD8AAABAAABAQAAAgEAAAKBAAADAQAAAIEEAAAAAAAAAAAAAAAAAACBBAAAAAAAAAAAAAAAAAAAgQQEAAAD/gAA="}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":4},{"buffer":0,"byteOffset":4,"byteLength":24},{"buffer":0,"byteOffset":28,"byteLength":36},{"buffer":0,"byteOffset":64,"byteLength":2},{"buffer":0,"byteOffset":68,"byteLength":3}],"accessors":[{"componentType":5126,"count":3,"type":"VEC3","sparse":{"count":2,"indices":{"bufferView":0,"componentType":5123},"values":{"bufferView":1}}},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC3","sparse":{"count":1,"indices":{"bufferView":3,"componentType":5123},"values":{"bufferView":1}}},{"componentType":5121,"normalized":true,"count":2,"type":"VEC3","sparse":{"count":1,"indices":{"bufferView":3,"componentType":5123},"values":{"bufferView":4}}}]}"#;
+    let doc = gltf.Parse(text);
+    Assert(doc.Ok);
+    let uri = gltf.DecodeDataUri(doc.Buffers.Get(0).Uri);
+    Assert(uri.Ok);
+    let buffers: List<bytes> = List.New();
+    buffers.Push(uri.Bytes);
+    let only = gltf.DecodeAccessor(doc, buffers, 0);
+    Assert(only.Ok);
+    AssertEq(only.Count, 3);
+    AssertEq(only.Values.Len(), 9);
+    AssertEq(only.Values.Get(0), 1.0);
+    AssertEq(only.Values.Get(1), 2.0);
+    AssertEq(only.Values.Get(2), 3.0);
+    AssertEq(only.Values.Get(3), 0.0);
+    AssertEq(only.Values.Get(4), 0.0);
+    AssertEq(only.Values.Get(5), 0.0);
+    AssertEq(only.Values.Get(6), 4.0);
+    AssertEq(only.Values.Get(7), 5.0);
+    AssertEq(only.Values.Get(8), 6.0);
+    let over = gltf.DecodeAccessor(doc, buffers, 1);
+    Assert(over.Ok);
+    AssertEq(over.Values.Get(0), 10.0);
+    AssertEq(over.Values.Get(2), 0.0);
+    AssertEq(over.Values.Get(3), 1.0);
+    AssertEq(over.Values.Get(4), 2.0);
+    AssertEq(over.Values.Get(5), 3.0);
+    AssertEq(over.Values.Get(6), 0.0);
+    AssertEq(over.Values.Get(8), 10.0);
+    let norm = gltf.DecodeAccessor(doc, buffers, 2);
+    Assert(norm.Ok);
+    AssertEq(norm.Values.Len(), 6);
+    AssertEq(norm.Values.Get(0), 0.0);
+    AssertEq(norm.Values.Get(3), 1.0);
+    Assert(norm.Values.Get(4) > 0.50 && norm.Values.Get(4) < 0.51);
+    AssertEq(norm.Values.Get(5), 0.0);
+}
+
+@Test
+fn rejects_invalid_sparse_layouts() {
+    let base = r#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":32,"uri":"data:application/octet-stream;base64,AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":4},{"buffer":0,"byteOffset":4,"byteLength":24}],"accessors":[REPLACE]}"#;
+    let sparseOnly = r#"{"componentType":5126,"count":2,"type":"VEC3","sparse":{"count":2,"indices":{"bufferView":0,"componentType":5123},"values":{"bufferView":1}}}"#;
+    let doc = gltf.Parse(base.Replace("REPLACE", sparseOnly));
+    Assert(doc.Ok);
+    let buffers: List<bytes> = List.New();
+    buffers.Push(gltf.DecodeDataUri(doc.Buffers.Get(0).Uri).Bytes);
+    // Indices [2,0] are valid in range but not strictly increasing.
+    AssertEq(gltf.DecodeAccessor(doc, buffers, 0).Error, "bad_sparse_index");
+    let outOfRange = r#"{"componentType":5126,"count":2,"type":"VEC3","sparse":{"count":2,"indices":{"bufferView":0,"componentType":5123},"values":{"bufferView":1}}}"#;
+    let badRange = r#"{"componentType":5126,"count":1,"type":"VEC3","sparse":{"count":2,"indices":{"bufferView":0,"componentType":5123},"values":{"bufferView":1}}}"#;
+    let d1 = gltf.Parse(base.Replace("REPLACE", badRange));
+    AssertEq(gltf.DecodeAccessor(d1, buffers, 0).Error, "bad_sparse_count");
+    let badType = r#"{"componentType":5126,"count":2,"type":"VEC3","sparse":{"count":1,"indices":{"bufferView":0,"componentType":5126},"values":{"bufferView":1}}}"#;
+    let d2 = gltf.Parse(base.Replace("REPLACE", badType));
+    AssertEq(gltf.DecodeAccessor(d2, buffers, 0).Error, "bad_sparse_indices_type");
+    let badView = r#"{"componentType":5126,"count":2,"type":"VEC3","sparse":{"count":1,"indices":{"bufferView":0,"componentType":5123},"values":{"bufferView":9}}}"#;
+    let d3 = gltf.Parse(base.Replace("REPLACE", badView));
+    AssertEq(gltf.DecodeAccessor(d3, buffers, 0).Error, "bad_sparse_values_view");
+    let missingSparse = r#"{"bufferView":1,"componentType":5126,"count":1,"type":"VEC3","sparse":{}}"#;
+    let d4 = gltf.Parse(base.Replace("REPLACE", missingSparse));
+    AssertEq(gltf.DecodeAccessor(d4, buffers, 0).Error, "invalid_sparse");
+    let plainMissingView = r#"{"componentType":5126,"count":1,"type":"VEC3"}"#;
+    let d5 = gltf.Parse(base.Replace("REPLACE", plainMissingView));
+    AssertEq(gltf.DecodeAccessor(d5, buffers, 0).Error, "bad_buffer_view");
 }
