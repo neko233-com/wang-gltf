@@ -1,0 +1,100 @@
+import "../src/lib.wang" as gltf;
+
+fn Fixture() -> string {
+    return r#"{"asset":{"version":"2.0","generator":"be-test"},"scene":0,"scenes":[{"name":"root","nodes":[0]}],"nodes":[{"name":"parent","translation":[10,0,0],"children":[1]},{"name":"child","mesh":0,"translation":[0,2,0]}],"meshes":[{"name":"tri","primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":3},"indices":1,"material":0,"mode":4}]}],"materials":[{"name":"mat","pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0.25,1],"baseColorTexture":{"index":0},"roughnessFactor":0.25},"emissiveFactor":[0.1,0.2,0.3],"alphaMode":"MASK","alphaCutoff":0.25,"doubleSided":true}],"textures":[{"source":0,"sampler":0}],"images":[{"uri":"tex.png"}],"samplers":[{"magFilter":9728,"wrapS":33071}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"},{"bufferView":0,"byteOffset":0,"componentType":5126,"count":3,"type":"VEC3","normalized":false},{"bufferView":2,"componentType":5121,"normalized":true,"count":2,"type":"VEC2"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6},{"buffer":0,"byteOffset":42,"byteLength":4}],"buffers":[{"byteLength":46,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAID//w=="}],"animations":[{"name":"idle","samplers":[{"input":2,"output":2,"interpolation":"STEP"}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}],"skins":[{"name":"rig","skeleton":0,"joints":[0,1]}],"cameras":[{"name":"cam","type":"perspective","perspective":{"yfov":0.8,"znear":0.1,"zfar":100}}]}"#;
+}
+
+@Test
+fn parses_scene_material_animation_skin_camera() {
+    let doc = gltf.Parse(Fixture());
+    Assert(doc.Ok);
+    AssertEq(doc.Version, "2.0");
+    AssertEq(doc.Generator, "be-test");
+    AssertEq(doc.Scene, 0);
+    AssertEq(doc.Scenes.Len(), 1);
+    AssertEq(doc.Scenes.Get(0).Nodes.Get(0), 0);
+    AssertEq(doc.Nodes.Get(0).Children.Get(0), 1);
+    AssertEq(doc.Nodes.Get(1).Mesh, 0);
+    AssertEq(doc.Meshes.Get(0).Primitives.Get(0).Attributes.Get("POSITION"), 0);
+    AssertEq(doc.Meshes.Get(0).Primitives.Get(0).Attributes.Get("TEXCOORD_0"), 3);
+    AssertEq(doc.Meshes.Get(0).Primitives.Get(0).Indices, 1);
+    AssertEq(doc.Materials.Get(0).Pbr.BaseColorFactor.Get(1), 0.5);
+    AssertEq(doc.Materials.Get(0).Pbr.BaseColorTexture, 0);
+    AssertEq(doc.Materials.Get(0).Pbr.RoughnessFactor, 0.25);
+    AssertEq(doc.Materials.Get(0).AlphaMode, "MASK");
+    AssertEq(doc.Materials.Get(0).AlphaCutoff, 0.25);
+    Assert(doc.Materials.Get(0).DoubleSided);
+    AssertEq(doc.Textures.Get(0).Source, 0);
+    AssertEq(doc.Images.Get(0).Uri, "tex.png");
+    AssertEq(doc.Samplers.Get(0).WrapS, 33071);
+}
+
+@Test
+fn accessors_decode_floats_quads_and_normalized_bytes() {
+    let doc = gltf.Parse(Fixture());
+    let uri = gltf.DecodeDataUri(doc.Buffers.Get(0).Uri);
+    Assert(uri.Ok);
+    AssertEq(uri.Bytes.Len(), 46);
+    let buffers: List<bytes> = List.New();
+    buffers.Push(uri.Bytes);
+    let pos = gltf.DecodeAccessor(doc, buffers, 0);
+    Assert(pos.Ok);
+    AssertEq(pos.Count, 3);
+    AssertEq(pos.Components, 3);
+    AssertEq(pos.Values.Len(), 9);
+    AssertEq(pos.Values.Get(3), 1.0);
+    AssertEq(pos.Values.Get(7), 1.0);
+    let idx = gltf.ReadIndices(doc, buffers, 1);
+    Assert(idx.Ok);
+    AssertEq(idx.Values.Len(), 3);
+    AssertEq(idx.Values.Get(0), 0);
+    AssertEq(idx.Values.Get(1), 1);
+    AssertEq(idx.Values.Get(2), 2);
+    let uv = gltf.DecodeAccessor(doc, buffers, 3);
+    Assert(uv.Ok);
+    AssertEq(uv.Values.Len(), 4);
+    AssertEq(uv.Values.Get(0), 0.0);
+    Assert(uv.Values.Get(1) > 0.50 && uv.Values.Get(1) < 0.51);
+    AssertEq(uv.Values.Get(2), 1.0);
+    AssertEq(uv.Values.Get(3), 1.0);
+    let nonIndex = gltf.ReadIndices(doc, buffers, 0);
+    AssertEq(nonIndex.Ok, false);
+    AssertEq(nonIndex.Error, "indices_not_scalar");
+    AssertEq(gltf.DecodeAccessor(doc, buffers, -1).Ok, false);
+    AssertEq(gltf.DecodeAccessor(doc, buffers, 99).Ok, false);
+}
+
+@Test
+fn world_matrices_accumulate_trs() {
+    let doc = gltf.Parse(Fixture());
+    let worlds = gltf.WorldMatrices(doc);
+    AssertEq(worlds.Len(), 2);
+    let parent = worlds.Get(0);
+    AssertEq(parent.Get(12), 10.0);
+    let child = worlds.Get(1);
+    AssertEq(child.Get(12), 10.0);
+    AssertEq(child.Get(13), 2.0);
+    AssertEq(child.Get(15), 1.0);
+    // 90-degree Z rotation maps +X to +Y.
+    let rot = gltf.Parse(r#"{"asset":{"version":"2.0"},"nodes":[{"rotation":[0,0,0.7071067811865476,0.7071067811865476]}]}"#);
+    let m = gltf.LocalMatrix(rot.Nodes.Get(0));
+    Assert(Math.Abs(m.Get(0)) < 0.000001);
+    Assert(Math.Abs(m.Get(1) - 1.0) < 0.000001);
+    Assert(Math.Abs(m.Get(4) + 1.0) < 0.000001);
+}
+
+@Test
+fn rejects_bad_headers_uris_and_sparse_accessors() {
+    AssertEq(gltf.Parse(r#"{"asset":{"version":"1.0"}}"#).Ok, false);
+    AssertEq(gltf.Parse("[]").Ok, false);
+    let doc = gltf.Parse(r#"{"asset":{"version":"2.0"},"nodes":[{"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,5,6,7,1]}],"accessors":[{"componentType":5126,"count":1,"type":"VEC3","sparse":{}}]}"#);
+    Assert(doc.Ok);
+    let m = gltf.LocalMatrix(doc.Nodes.Get(0));
+    AssertEq(m.Get(12), 5.0);
+    let buffers: List<bytes> = List.New();
+    let sp = gltf.DecodeAccessor(doc, buffers, 0);
+    AssertEq(sp.Ok, false);
+    AssertEq(sp.Error, "sparse_unsupported");
+    AssertEq(gltf.DecodeDataUri("data:text/plain,hello").Ok, false);
+    AssertEq(gltf.DecodeDataUri("buffer.bin").Ok, false);
+}

@@ -1,0 +1,11 @@
+import "../src/lib.wang" as gltf;
+
+fn main() {
+    let doc = gltf.Parse(r#"{"asset":{"version":"2.0"},"nodes":[{"translation":[1,2,3]}]}"#);
+    let m = gltf.LocalMatrix(doc.Nodes.Get(0));
+    if (doc.Ok && m.Get(12) == 1.0 && m.Get(13) == 2.0 && m.Get(14) == 3.0) {
+        Io.Println("PASS wang-gltf");
+    } else {
+        Io.Println("FAIL");
+    }
+}

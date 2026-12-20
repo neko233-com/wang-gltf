@@ -1,0 +1,8 @@
+[package]
+name = "wang-gltf"
+version = "0.1.0"
+entry = "src/lib.wang"
+description = "glTF 2.0 JSON loader with meshes, materials, animations and accessor decoding"
+authors = ["Neko"]
+
+[dependencies]
