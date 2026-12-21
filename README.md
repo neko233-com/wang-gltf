@@ -1,5 +1,7 @@
 # wang-gltf
 
+English | [简体中文](README-CN.md)
+
 glTF 2.0 JSON resource loader in pure Wang:
 
 - `Parse(text) -> Document`: asset header/version gate, scenes, nodes (matrix/TRS), meshes/primitives/attributes, accessors (min/max/sparse flag), bufferViews, buffers, PBR materials, textures/images/samplers, animations (samplers/channels), skins and cameras.
