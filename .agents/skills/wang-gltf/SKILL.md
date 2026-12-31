@@ -21,6 +21,8 @@ Use the exact package API, not a guessed standard-library equivalent.
 
 - Resolve buffers under an explicitly trusted resource root, inspect accessor error/bounds and handle sparse/layout cases.
 
+Read material `ExtensionsJson` (object) and `ExtrasJson` (any JSON) as owned serialized values. Empty strings indicate no payload. The loader reports `Unlit`, `NormalScale`, `OcclusionStrength`, and `EmissiveStrength` separately from base PBR factors. Treat unknown extension data as untrusted. Model-specific shader selection belongs to the consumer.
+
 ## Boundaries
 
 - Resource loader is not a renderer or universal glTF extension implementation; avoid external URI fetch or huge fixture creation.

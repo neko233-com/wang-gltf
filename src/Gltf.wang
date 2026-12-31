@@ -87,9 +87,15 @@ pub class Material {
     Name: string;
     Pbr: Pbr;
     NormalTexture: int64;
+    NormalScale: float64;
     OcclusionTexture: int64;
+    OcclusionStrength: float64;
     EmissiveTexture: int64;
     EmissiveFactor: List<float64>;
+    EmissiveStrength: float64;
+    Unlit: bool;
+    ExtensionsJson: string;
+    ExtrasJson: string;
     AlphaMode: string;
     AlphaCutoff: float64;
     DoubleSided: bool;
@@ -441,9 +447,33 @@ fn ReadMaterial(o: json, defaultPbr: bool) -> Material {
         };
     }
     var norm: int64 = -1;
-    if (Json.Has(o, "normalTexture")) { norm = JI64(Json.Get(o, "normalTexture"), "index", -1); }
+    var scale=1.0;
+    if (Json.Has(o, "normalTexture")) {
+        const info=Json.Get(o,"normalTexture");
+        norm=JI64(info,"index",-1);
+        if (norm>=0) { scale=JF64(info,"scale",1.0); }
+    }
     var occ: int64 = -1;
-    if (Json.Has(o, "occlusionTexture")) { occ = JI64(Json.Get(o, "occlusionTexture"), "index", -1); }
+    var strength=1.0;
+    if (Json.Has(o, "occlusionTexture")) {
+        const info=Json.Get(o,"occlusionTexture");
+        occ=JI64(info,"index",-1);
+        const value=JF64(info,"strength",1.0);
+        if (occ>=0 && value>=0 && value<=1) { strength=value; }
+    }
+    // Own the serialized subtrees. Unknown extensions and application-specific
+    // style controls must survive the lifetime of the temporary JSON tree.
+    var extensions=""; var extras=""; var unlit=false; var emission=1.0;
+    if (Json.Has(o,"extras")) { extras=Json.Stringify(Json.Get(o,"extras")); }
+    if (Json.Has(o,"extensions") && Json.Type(Json.Get(o,"extensions"))=="object") {
+        const ext=Json.Get(o,"extensions");
+        extensions=Json.Stringify(ext);
+        unlit=Json.Has(ext,"KHR_materials_unlit") && Json.Type(Json.Get(ext,"KHR_materials_unlit"))=="object";
+        if (Json.Has(ext,"KHR_materials_emissive_strength")) {
+            const value=JF64(Json.Get(ext,"KHR_materials_emissive_strength"),"emissiveStrength",1.0);
+            if (value>=0) { emission=value; }
+        }
+    }
     var emi: int64 = -1;
     if (Json.Has(o, "emissiveTexture")) { emi = JI64(Json.Get(o, "emissiveTexture"), "index", -1); }
     var ef: List<float64> = List.New();
@@ -451,6 +481,8 @@ fn ReadMaterial(o: json, defaultPbr: bool) -> Material {
     if (Json.Has(o, "emissiveFactor")) { ef = JList(Json.Get(o, "emissiveFactor")); }
     return new Material {
         Name: JStr(o, "name", ""), Pbr: pbr, NormalTexture: norm,
+        NormalScale:scale, OcclusionStrength:strength, EmissiveStrength:emission,
+        Unlit:unlit, ExtensionsJson:extensions, ExtrasJson:extras,
         OcclusionTexture: occ, EmissiveTexture: emi, EmissiveFactor: ef,
         AlphaMode: JStr(o, "alphaMode", "OPAQUE"),
         AlphaCutoff: JF64(o, "alphaCutoff", 0.5),

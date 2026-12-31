@@ -2,6 +2,8 @@
 
 [English](README.md) | 简体中文
 
+材质同时保留基础 PBR、法线强度 `NormalScale`、遮蔽强度 `OcclusionStrength`、自发光倍率 `EmissiveStrength` 和无光照标记 `Unlit`。三个强度默认值均为 1。`ExtensionsJson` 保留扩展对象，`ExtrasJson` 保留自定义 JSON 值，缺失时返回空字符串。调用端按自己的材质约定校验和解释附加数据。
+
 纯 Wang 实现的 glTF 2.0 JSON 资源加载器：
 
 - `Parse(text) -> Document`：资源头/版本门禁，scenes、nodes（矩阵/TRS）、meshes/primitives/attributes、accessors（min/max/sparse 标志）、bufferViews、buffers、PBR materials、textures/images/samplers、animations（samplers/channels）、skins 和 cameras。
